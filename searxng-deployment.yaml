@@ -1,4 +1,3 @@
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -7,6 +6,8 @@ metadata:
     app: searxng
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: searxng
@@ -15,51 +16,105 @@ spec:
       labels:
         app: searxng
     spec:
-      affinity:
-        nodeAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            nodeSelectorTerms:
-            - matchExpressions:
-              - key: tpu
-                operator: NotIn
-                values:
-                - "true"
-      containers:
-        - name: searxng
-          image: docker.io/searxng/searxng:latest
-#          image: searxng/searxng:2025.6.12-0b877f1 
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/hostname: k3s-worker-02
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: internet-egress
+          effect: NoSchedule
+      imagePullSecrets:
+        - name: image-registry-credentials
+      terminationGracePeriodSeconds: 30
+      initContainers:
+        - name: valkey
+          image: 192.168.50.222:32050/valkey/valkey@sha256:418652cfb58ef879d4978c33553735d7147016032d5aefaa14c828e611eb9dfd
+          imagePullPolicy: IfNotPresent
+          restartPolicy: Always
+          command: [valkey-server, --save, "30", "1", --loglevel, warning]
           ports:
-          - containerPort: 8080
-            name: http
-          env:
-          - name: SEARXNG_BASE_URL
-            value: "http://searxng.styxut.net"
-          volumeMounts:
-          - name: k8s-pv02
-            mountPath: /etc/searxng
-            subPath: searxng/etc/searxng
-        - name: redis
-#          image: docker.io/valkey/valkey:8-alpine
-          image: docker.io/valkey/valkey:latest  
-          command:
-            - valkey-server
-            - --save
-            - "30"
-            - "1"
-            - --loglevel
-            - warning
-          ports:
-          - containerPort: 6379
-            name: redis
+            - name: redis
+              containerPort: 6379
+              protocol: TCP
           resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
             limits:
               cpu: 100m
-              memory: 50Mi
+              memory: 128Mi
           volumeMounts:
-          - name: k8s-pv02
-            mountPath: /var/lib/redis/data
-            subPath: searxng/redis/data
+            - name: config
+              mountPath: /data
+              subPath: searxng/redis/data
+        - name: wait-for-valkey
+          image: 192.168.50.222:32050/valkey/valkey@sha256:418652cfb58ef879d4978c33553735d7147016032d5aefaa14c828e611eb9dfd
+          imagePullPolicy: IfNotPresent
+          command: [sh, -c, 'until valkey-cli -h 127.0.0.1 ping 2>/dev/null | grep -q PONG; do sleep 1; done']
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi
+      containers:
+        - name: searxng
+          image: 192.168.50.222:32050/searxng/searxng@sha256:76b0bf285aca014c7191fc4d9234c4bfb358624ac33d8883833d496c059ec072
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: SEARXNG_BASE_URL
+              value: https://searxng.styxut.net
+            - name: SEARXNG_VALKEY_URL
+              value: valkey://127.0.0.1:6379/0
+            - name: SEARXNG_LIMITER
+              value: 'true'
+            - name: SEARXNG_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: searxng-secret
+                  key: SEARXNG_SECRET
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              cpu: '1'
+              memory: 1Gi
+          startupProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: config
+              mountPath: /etc/searxng
+              subPath: searxng/etc/searxng
+            - name: limiter-config
+              mountPath: /etc/searxng/limiter.toml
+              subPath: limiter.toml
       volumes:
-      - name: k8s-pv02
-        persistentVolumeClaim:
-          claimName: synology-k8s-pv02 
+        - name: config
+          persistentVolumeClaim:
+            claimName: synology-k8s-pv02
+        - name: limiter-config
+          configMap:
+            name: searxng-limiter
