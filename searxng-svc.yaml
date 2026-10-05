@@ -6,6 +6,7 @@ metadata:
     app: searxng
 spec:
   type: NodePort
+  externalTrafficPolicy: Local
   selector:
     app: searxng
   ports:

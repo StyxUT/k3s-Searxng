@@ -11,8 +11,13 @@ internet-egress worker. It uses the existing `synology-k8s-pv02` claim for
 - Configured base URL: `https://searxng.styxut.net`
 - Internal Valkey: `searxng-redis.default.svc:6379` (ClusterIP only)
 
-The NodePort is the direct backend/fallback for HTTPS proxying. Verify the
-HAProxy backend target separately if the hostname is already configured.
+The pfSense HAProxy backend targets `k3s-worker-02.home:30689` and uses a TCP
+health check because SearXNG's HTTP limiter may return 429 to a probe without
+forwarded-client headers. The limiter trusts the pfSense Services address
+`192.168.50.1/32`; the NodePort Service uses `externalTrafficPolicy: Local` to
+preserve that proxy source address. Keep these settings aligned if the workload
+or proxy path changes. Direct requests from automated clients may be rate
+limited; use the HTTPS URL for normal access.
 
 ## Secret
 
