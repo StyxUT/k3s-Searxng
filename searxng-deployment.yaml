@@ -61,7 +61,7 @@ spec:
               memory: 32Mi
       containers:
         - name: searxng
-          image: 192.168.50.222:32050/searxng/searxng@sha256:76b0bf285aca014c7191fc4d9234c4bfb358624ac33d8883833d496c059ec072
+          image: 192.168.50.222:32050/searxng/searxng@sha256:ed612bcab7f48e67f0bb70c8aa0b9a8741cc2fa5d3b1ec21ad220441d7187c3f
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
